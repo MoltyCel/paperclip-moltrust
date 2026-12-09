@@ -1,6 +1,6 @@
 {
   "name": "paperclip-plugin-moltrust",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MolTrust for Paperclip: a W3C DID for every agent on hire, the company budget as an AAE mandate, and a fail-closed check before every spend.",
   "type": "module",
   "license": "MIT",
@@ -39,7 +39,7 @@
     "pack:release": "npm run build && npm pack"
   },
   "devDependencies": {
-    "@paperclipai/plugin-sdk": "^2026.1023.0",
+    "@paperclipai/plugin-sdk": "^2026.1207.0",
     "@types/node": "^26.6.6",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
