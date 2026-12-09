@@ -11,10 +11,10 @@ MolTrust for [Paperclip](https://github.com/paperclipai/paperclip). Install it o
 One command, from the GitHub release, on the machine that runs Paperclip:
 
 ```sh
-mkdir -p ~/.paperclip/plugin-src/moltrust && curl -fsSL https://github.com/MoltyCel/paperclip-moltrust/releases/download/v0.1.0/paperclip-plugin-moltrust-0.1.0.tgz | tar xz --strip-components=1 -C ~/.paperclip/plugin-src/moltrust && npx paperclipai plugin install --local ~/.paperclip/plugin-src/moltrust
+mkdir -p ~/.paperclip/plugin-src/moltrust && curl -fsSL https://github.com/MoltyCel/paperclip-moltrust/releases/download/v0.1.1/paperclip-plugin-moltrust-0.1.1.tgz | tar xz --strip-components=1 -C ~/.paperclip/plugin-src/moltrust && npx paperclipai plugin install --local ~/.paperclip/plugin-src/moltrust
 ```
 
-The package is a single bundled file with no runtime dependencies, so a local install needs no `npm install`. Requires Paperclip 2026.1023.0 or later and Node 24.11 or later.
+The package is a single bundled file with no runtime dependencies, so a local install needs no `npm install`. Requires Paperclip 2026.1023.0 or later (plugin API version 1; built against 2026.1207.0) and Node 24.11 or later.
 
 ## What an agent sees
 
