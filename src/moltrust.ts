@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, sign, createPrivateKey, KeyObject } from "node:crypto";
+import { createHash, generateKeyPairSync, sign, createPrivateKey, KeyObject, randomBytes } from "node:crypto";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -259,25 +259,80 @@ export interface Verdict {
 }
 
 /**
+ * Headers that sign a request with the agent's key: an HTTP Message Signature
+ * (RFC 9421) over "@method", "@path", "x-moltrust-did" and "content-digest",
+ * Ed25519, with a Content-Digest (RFC 9530, sha-256) over the exact body. This
+ * is the profile MolTrust checks (app/enforcement/request_signature.py in
+ * moltrust-api). The key in force of a freshly registered agent is `#key-1`.
+ */
+export function signedRequestHeaders(opts: {
+  identity: AgentIdentity;
+  method: string;
+  url: string;
+  body: string;
+  created?: number;
+  nonce?: string;
+}): Record<string, string> {
+  const did = opts.identity.did;
+  const path = new URL(opts.url).pathname;
+  const created = opts.created ?? Math.floor(Date.now() / 1000);
+  const nonce = opts.nonce ?? randomBytes(16).toString("hex");
+  const digest = `sha-256=:${createHash("sha256").update(opts.body, "utf8").digest("base64")}:`;
+  const params =
+    `("@method" "@path" "x-moltrust-did" "content-digest")` +
+    `;created=${created};nonce="${nonce}";keyid="${did}#key-1";alg="ed25519"`;
+  const base = [
+    `"@method": ${opts.method.toUpperCase()}`,
+    `"@path": ${path}`,
+    `"x-moltrust-did": ${did}`,
+    `"content-digest": ${digest}`,
+    `"@signature-params": ${params}`,
+  ].join("\n");
+  const sig = sign(null, Buffer.from(base, "utf8"), privateKeyFrom(opts.identity)).toString("base64");
+  return {
+    "X-MolTrust-DID": did,
+    "Content-Digest": digest,
+    "Signature-Input": `sig1=${params}`,
+    Signature: `sig1=:${sig}:`,
+  };
+}
+
+/**
  * POST /enforce/check. Fail-closed like moltrust-enforce: only a 200 that was
  * read and says PERMIT is a PERMIT; transport errors, other statuses, a wrong
  * shape or an unknown verdict are DENY.
+ *
+ * With the agent's identity the request is signed with its key, so MolTrust
+ * counts the check under the agent's DID. `X-MolTrust-DID` alone proves
+ * nothing; since 17.12.2026 MolTrust counts such a check under the client
+ * address, shared by every agent of the instance.
  */
 export async function checkSpend(opts: {
   apiUrl: string;
   did: string | null;
+  identity?: AgentIdentity | null;
   mandate: CompanyMandate;
   transaction: SpendTransaction;
   fetch: FetchLike;
 }): Promise<Verdict> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (opts.did) headers["X-MolTrust-DID"] = opts.did;
+  const url = `${opts.apiUrl}/enforce/check`;
+  const body = JSON.stringify({ mandate: opts.mandate, transaction: opts.transaction });
+  let headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (opts.identity && opts.identity.did === opts.did) {
+    try {
+      headers = { ...headers, ...signedRequestHeaders({ identity: opts.identity, method: "POST", url, body }) };
+    } catch (err) {
+      return { verdict: "DENY", reason: `enforce check not signed: ${String(err)}`, coreDigest: null, fromServer: false };
+    }
+  } else if (opts.did) {
+    headers["X-MolTrust-DID"] = opts.did;
+  }
   let res: Response;
   try {
-    res = await opts.fetch(`${opts.apiUrl}/enforce/check`, {
+    res = await opts.fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ mandate: opts.mandate, transaction: opts.transaction }),
+      body,
     });
   } catch (err) {
     return { verdict: "DENY", reason: `enforce check unreachable: ${String(err)}`, coreDigest: null, fromServer: false };

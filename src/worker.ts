@@ -321,6 +321,7 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
     const verdict = await checkSpend({
       apiUrl: s.apiUrl,
       did: identity?.did ?? null,
+      identity: identity ?? null,
       mandate: stored.mandate,
       transaction,
       fetch: deps.fetch,
