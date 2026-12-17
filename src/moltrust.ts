@@ -316,11 +316,11 @@ export async function checkSpend(opts: {
   fetch: FetchLike;
 }): Promise<Verdict> {
   const url = `${opts.apiUrl}/enforce/check`;
-  const body = JSON.stringify({ mandate: opts.mandate, transaction: opts.transaction });
+  const requestBody = JSON.stringify({ mandate: opts.mandate, transaction: opts.transaction });
   let headers: Record<string, string> = { "Content-Type": "application/json" };
   if (opts.identity && opts.identity.did === opts.did) {
     try {
-      headers = { ...headers, ...signedRequestHeaders({ identity: opts.identity, method: "POST", url, body }) };
+      headers = { ...headers, ...signedRequestHeaders({ identity: opts.identity, method: "POST", url, body: requestBody }) };
     } catch (err) {
       return { verdict: "DENY", reason: `enforce check not signed: ${String(err)}`, coreDigest: null, fromServer: false };
     }
@@ -332,7 +332,7 @@ export async function checkSpend(opts: {
     res = await opts.fetch(url, {
       method: "POST",
       headers,
-      body,
+      body: requestBody,
     });
   } catch (err) {
     return { verdict: "DENY", reason: `enforce check unreachable: ${String(err)}`, coreDigest: null, fromServer: false };
