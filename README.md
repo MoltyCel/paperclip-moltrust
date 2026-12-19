@@ -72,7 +72,7 @@ Nothing here is hidden. You can switch it off at three levels:
 What leaves your instance, to `api.moltrust.ch` only:
 
 - On registration: the agent's public key, a signature over a server challenge, a proof-of-work nonce, the display name `paperclip-agent-<first 12 hex of the public key>`, platform `paperclip`, source `paperclip-plugin-moltrust`. No company name, no agent name, no prompts.
-- On a check: the mandate (company id, budget, lifetime, action digests) and the transaction (action, amount, running total, timestamp, the optional `counterparty`), with the agent's DID in `X-MolTrust-DID`.
+- On a check: the mandate (company id, budget, lifetime, action digests) and the transaction (action, amount, running total, timestamp, the optional `counterparty`), with the agent's DID in `X-MolTrust-DID` and an HTTP Message Signature (RFC 9421) by the agent's key over method, path, DID and body digest. The private key never leaves the instance; MolTrust checks the signature against the registered public key and counts the check under the agent's DID. A check for an agent without a DID is sent unsigned and without `X-MolTrust-DID`.
 
 The DID registry is public: a registered DID, its public key and its display name can be looked up.
 
