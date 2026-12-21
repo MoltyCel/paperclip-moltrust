@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check_spend` signs `POST /enforce/check` with the agent's key (HTTP Message Signature, RFC 9421, Ed25519, with `Content-Digest`). MolTrust counts receipts sent with `X-MolTrust-DID` alone under the client address since 17.12.2026, shared by every agent of the instance; a signed check counts under the agent's DID. Verdicts are unchanged.
+
 ## 0.1.1
 
 - Register all agents of a company in one pass (#1). On start (install, restart, config change) the worker registers every eligible agent without a DID, paged at 500 per page. Agents that already have a stored DID are skipped, as are terminated agents and hires pending approval. One activity-log summary per pass.

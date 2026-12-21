@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createPublicKey, verify } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import vectors from "./enforce-vectors.json" with { type: "json" };
 import {
   actionDigest,
@@ -130,5 +130,87 @@ describe("checkSpend is fail-closed", () => {
     const v = await run(fake);
     expect(v.verdict).toBe("DENY");
     expect(v.fromServer).toBe(false);
+  });
+});
+
+describe("checkSpend signs with the agent's key (RFC 9421)", () => {
+  const mandate = vectors.mandate as Parameters<typeof checkSpend>[0]["mandate"];
+  const tx = vectors.cases[0]!.transaction;
+  const DID = "did:moltrust:1234567890abcdef";
+
+  async function identity() {
+    const fake: FetchLike = async (url) => {
+      if (url.endsWith("/identity/register-challenge")) {
+        return Response.json({ challenge: "abc.def", pow: { seed: "abc", difficulty_bits: 4 } });
+      }
+      return Response.json({ did: DID });
+    };
+    return registerAgent({ apiUrl: "https://x", platform: "paperclip", fetch: fake });
+  }
+
+  function capture() {
+    const seen: { url: string; headers: Record<string, string>; body: string }[] = [];
+    const fake: FetchLike = async (url, init) => {
+      seen.push({ url, headers: init?.headers as Record<string, string>, body: String(init?.body) });
+      return Response.json({ verdict: "PERMIT", reason: "ok", record: { core_digest: "sha256:aa" } });
+    };
+    return { seen, fake };
+  }
+
+  it("signs over @method, @path, x-moltrust-did and content-digest, verifiable with the registered key", async () => {
+    const id = await identity();
+    const { seen, fake } = capture();
+    const v = await checkSpend({ apiUrl: "https://api.example/base", did: id.did, identity: id, mandate, transaction: tx, fetch: fake });
+    expect(v.verdict).toBe("PERMIT");
+    const h = seen[0]!.headers;
+    expect(h["X-MolTrust-DID"]).toBe(DID);
+    // Content-Digest over the exact body that was sent.
+    const want = `sha-256=:${createHash("sha256").update(seen[0]!.body).digest("base64")}:`;
+    expect(h["Content-Digest"]).toBe(want);
+    // Rebuild the signature base from RFC 9421 section 2.5, not from the code under test.
+    const m = /^sig1=(\("@method" "@path" "x-moltrust-did" "content-digest"\);created=(\d+);nonce="([^"]+)";keyid="([^"]+)";alg="ed25519")$/.exec(h["Signature-Input"]!);
+    expect(m).not.toBeNull();
+    expect(m![4]).toBe(`${DID}#key-1`);
+    expect(Math.abs(Number(m![2]) - Date.now() / 1000)).toBeLessThan(60);
+    const base = [
+      `"@method": POST`,
+      `"@path": /base/enforce/check`,
+      `"x-moltrust-did": ${DID}`,
+      `"content-digest": ${want}`,
+      `"@signature-params": ${m![1]}`,
+    ].join("\n");
+    const sig = /^sig1=:([A-Za-z0-9+/]+=*):$/.exec(h["Signature"]!);
+    expect(sig).not.toBeNull();
+    const pub = createPublicKey({
+      key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(id.publicKeyHex, "hex")]),
+      format: "der",
+      type: "spki",
+    });
+    expect(verify(null, Buffer.from(base), pub, Buffer.from(sig![1]!, "base64"))).toBe(true);
+  });
+
+  it("uses a fresh nonce for every check", async () => {
+    const id = await identity();
+    const { seen, fake } = capture();
+    await checkSpend({ apiUrl: "https://x", did: id.did, identity: id, mandate, transaction: tx, fetch: fake });
+    await checkSpend({ apiUrl: "https://x", did: id.did, identity: id, mandate, transaction: tx, fetch: fake });
+    const nonce = (h: Record<string, string>) => /nonce="([^"]+)"/.exec(h["Signature-Input"]!)![1];
+    expect(nonce(seen[0]!.headers)).not.toBe(nonce(seen[1]!.headers));
+  });
+
+  it("without an identity sends the DID header alone, unsigned", async () => {
+    const { seen, fake } = capture();
+    await checkSpend({ apiUrl: "https://x", did: DID, mandate, transaction: tx, fetch: fake });
+    expect(seen[0]!.headers["X-MolTrust-DID"]).toBe(DID);
+    expect(seen[0]!.headers["Signature"]).toBeUndefined();
+    expect(seen[0]!.headers["Signature-Input"]).toBeUndefined();
+  });
+
+  it("never signs for a DID other than the identity's", async () => {
+    const id = await identity();
+    const { seen, fake } = capture();
+    await checkSpend({ apiUrl: "https://x", did: "did:moltrust:ffffffffffffffff", identity: id, mandate, transaction: tx, fetch: fake });
+    expect(seen[0]!.headers["X-MolTrust-DID"]).toBe("did:moltrust:ffffffffffffffff");
+    expect(seen[0]!.headers["Signature"]).toBeUndefined();
   });
 });
