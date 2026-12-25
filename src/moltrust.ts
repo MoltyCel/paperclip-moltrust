@@ -9,6 +9,8 @@ export const MANDATE_PROFILE = "paperclip-company-budget/v1";
 
 const TAG_ACTION = "aae:enforce-action:v1\u0000";
 const TAG_MANDATE = "aae:enforce-mandate:v1\u0000";
+const TAG_TRANSACTION = "aae:enforce-transaction:v1\u0000";
+const TAG_CORE = "aae:enforce-core:v1\u0000";
 const HEX_RE = /^[0-9a-f]+$/;
 
 /** RFC 8785 JSON canonicalization for the JSON values a mandate and a transaction carry. */
@@ -58,6 +60,26 @@ export function actionDigest(action: Record<string, unknown>): string {
 /** `mandate_digest` as the enforce record carries it. */
 export function mandateDigest(mandate: unknown): string {
   return taggedDigest(TAG_MANDATE, mandate);
+}
+
+/**
+ * Why the record of a PERMIT does not belong to this mandate and transaction, or
+ * null when it does: both digests are the ones computed here from what was sent,
+ * the record itself says PERMIT, and its core_digest is the digest of its core.
+ * An answer meant for another request, or replayed from an earlier one, fails.
+ */
+export function recordProblem(record: unknown, mandate: unknown, transaction: unknown): string | null {
+  const { core, core_digest } = (record ?? {}) as { core?: Record<string, unknown>; core_digest?: unknown };
+  if (!core || typeof core !== "object") return "the record has no core";
+  try {
+    if (core.mandate_digest !== mandateDigest(mandate)) return "the record names another mandate";
+    if (core.transaction_digest !== taggedDigest(TAG_TRANSACTION, transaction)) return "the record names another transaction";
+    if (core.verdict !== "PERMIT") return "the record does not say PERMIT";
+    if (core_digest !== taggedDigest(TAG_CORE, core)) return "the record's core_digest does not match its core";
+  } catch (err) {
+    return `the record cannot be read: ${String(err)}`;
+  }
+  return null;
 }
 
 // ----------------------------------------------------------------- registration
@@ -300,7 +322,8 @@ export function signedRequestHeaders(opts: {
 /**
  * POST /enforce/check. Fail-closed like moltrust-enforce: only a 200 that was
  * read and says PERMIT is a PERMIT; transport errors, other statuses, a wrong
- * shape or an unknown verdict are DENY.
+ * shape or an unknown verdict are DENY. So is a PERMIT whose record is not about
+ * the mandate and the transaction sent here (recordProblem).
  *
  * With the agent's identity the request is signed with its key, so MolTrust
  * counts the check under the agent's DID. `X-MolTrust-DID` alone proves
@@ -340,7 +363,7 @@ export async function checkSpend(opts: {
   if (res.status !== 200) {
     return { verdict: "DENY", reason: `enforce check answered HTTP ${res.status}`, coreDigest: null, fromServer: false };
   }
-  let body: { verdict?: unknown; reason?: unknown; trace?: unknown; record?: { core_digest?: unknown } };
+  let body: { verdict?: unknown; reason?: unknown; trace?: unknown; record?: { core?: unknown; core_digest?: unknown } };
   try {
     body = (await res.json()) as typeof body;
   } catch {
@@ -349,6 +372,12 @@ export async function checkSpend(opts: {
   const v = body?.verdict;
   if (v !== "PERMIT" && v !== "DENY" && v !== "PENDING") {
     return { verdict: "DENY", reason: "enforce check answered an unknown verdict", coreDigest: null, fromServer: false };
+  }
+  // What was sent is the JSON text: compare against its values, not against the objects.
+  const sent = JSON.parse(requestBody) as { mandate: unknown; transaction: unknown };
+  const problem = v === "PERMIT" ? recordProblem(body.record, sent.mandate, sent.transaction) : null;
+  if (problem) {
+    return { verdict: "DENY", reason: `enforce check answered PERMIT, but ${problem}`, coreDigest: null, fromServer: false };
   }
   return {
     verdict: v,
