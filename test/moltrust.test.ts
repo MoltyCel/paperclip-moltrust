@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import vectors from "./enforce-vectors.json" with { type: "json" };
+import { answer } from "./record.js";
 import {
   actionDigest,
   buildMandate,
@@ -116,9 +117,30 @@ describe("checkSpend is fail-closed", () => {
   const run = (fake: FetchLike) => checkSpend({ apiUrl: "https://x", did: null, mandate, transaction: tx, fetch: fake });
 
   it("PERMIT only from a 200 that says PERMIT", async () => {
-    const v = await run(async () => Response.json({ verdict: "PERMIT", reason: "ok", record: { core_digest: "sha256:aa" } }));
+    const a = answer("PERMIT", mandate, tx);
+    const v = await run(async () => Response.json(a));
     expect(v.verdict).toBe("PERMIT");
-    expect(v.coreDigest).toBe("sha256:aa");
+    expect(v.coreDigest).toBe(a.record.core_digest);
+  });
+
+  // The verdict counts only for the mandate and the transaction that were sent.
+  const other = { ...tx, amount_cents: tx.amount_cents + 1 };
+  it.each([
+    ["another transaction", answer("PERMIT", mandate, other)],
+    ["another mandate", answer("PERMIT", { ...mandate, validity: { not_before: 0, not_after: 1 } }, tx)],
+    ["a record that says DENY", { ...answer("DENY", mandate, tx), verdict: "PERMIT" }],
+    ["a core digest of another record", { ...answer("PERMIT", mandate, tx), record: { ...answer("PERMIT", mandate, tx).record, core_digest: "sha256:aa" } }],
+    ["no core", { verdict: "PERMIT", reason: "ok", record: { core_digest: "sha256:aa" } }],
+    ["no record", { verdict: "PERMIT", reason: "ok" }],
+  ] as Array<[string, unknown]>)("DENY on a PERMIT with %s", async (_n, a) => {
+    const v = await run(async () => Response.json(a));
+    expect(v.verdict).toBe("DENY");
+    expect(v.reason).toMatch(/record/);
+  });
+
+  it("a DENY stays a DENY with its reason, whatever its record says", async () => {
+    const v = await run(async () => Response.json({ verdict: "DENY", reason: "over budget" }));
+    expect(v).toMatchObject({ verdict: "DENY", reason: "over budget", fromServer: true });
   });
 
   it.each([
@@ -152,7 +174,7 @@ describe("checkSpend signs with the agent's key (RFC 9421)", () => {
     const seen: { url: string; headers: Record<string, string>; body: string }[] = [];
     const fake: FetchLike = async (url, init) => {
       seen.push({ url, headers: init?.headers as Record<string, string>, body: String(init?.body) });
-      return Response.json({ verdict: "PERMIT", reason: "ok", record: { core_digest: "sha256:aa" } });
+      return Response.json(answer("PERMIT", mandate, tx));
     };
     return { seen, fake };
   }
