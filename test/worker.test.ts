@@ -3,6 +3,7 @@ import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import manifest from "../src/manifest.js";
 import { BACKOFF_BASE_MS, createMoltrust, makePlugin, settingsFrom } from "../src/worker.js";
 import { actionDigest, type FetchLike } from "../src/moltrust.js";
+import { answer } from "./record.js";
 
 const COMPANY = "11111111-2222-3333-4444-555555555555";
 const AGENTS = ["a0000000-0000-0000-0000-000000000001", "a0000000-0000-0000-0000-000000000002", "a0000000-0000-0000-0000-000000000003"];
@@ -25,14 +26,14 @@ function fakeMoltrust() {
       checks.push({ mandate, transaction, did: (init?.headers as Record<string, string>)["X-MolTrust-DID"] });
       const binding = actionDigest(transaction.action);
       const grants = (mandate.grants as Array<any>).filter((g) => g.action_binding === binding);
-      if (!grants.length) return Response.json({ verdict: "DENY", reason: "unaddressed action", record: { core_digest: "sha256:00" } });
+      if (!grants.length) return Response.json(answer("DENY", mandate, transaction, "unaddressed action"));
       const ok = grants.some((g) =>
         g.constraints.every((c: any) => Number.isInteger(transaction[c.field]) && c.lo <= c.hi && c.lo <= transaction[c.field] && transaction[c.field] <= c.hi),
       );
       return Response.json(
         ok
-          ? { verdict: "PERMIT", reason: "all constraints hold", record: { core_digest: "sha256:11" } }
-          : { verdict: "DENY", reason: "no matching grant satisfied its constraints", record: { core_digest: "sha256:22" } },
+          ? answer("PERMIT", mandate, transaction, "all constraints hold")
+          : answer("DENY", mandate, transaction, "no matching grant satisfied its constraints"),
       );
     }
     return new Response("not found", { status: 404 });
