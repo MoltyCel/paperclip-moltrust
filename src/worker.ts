@@ -322,13 +322,16 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
     return v;
   }
 
-  /** An error on the way (settings, state, activity log) is a DENY like any other missing answer. */
+  /**
+   * An error on the way (settings, state, activity log) is a DENY like any other
+   * missing answer. Its text goes to the plugin log, not to the agent.
+   */
   async function checkSpendTool(params: unknown, run: ToolRunContext): Promise<ToolResult> {
     try {
       return await checkSpendOnce(params, run);
     } catch (err) {
       ctx.logger.warn("moltrust: check failed", { companyId: run.companyId, agentId: run.agentId, error: String(err) });
-      return { error: `DENY: the check failed, do not execute. ${String(err)}` };
+      return { error: "DENY: the check failed, do not execute. The reason is in the plugin log." };
     }
   }
 
@@ -371,7 +374,7 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
       requested_at: Math.floor(deps.now().getTime() / 1000),
       ...(typeof counterparty === "string" && counterparty ? { counterparty } : {}),
     };
-    const verdict: Verdict =
+    let verdict: Verdict =
       performance.now() - spend.askedAt > CHECK_MAX_WAIT_MS
         ? { verdict: "DENY", reason: "too many checks at once for this company, ask again", coreDigest: null, fromServer: false }
         : await checkSpend({
@@ -383,10 +386,17 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
             fetch: deps.fetch,
           });
     if (verdict.verdict === "PERMIT") {
-      await ctx.state.set(
-        { scopeKind: "company", scopeId: run.companyId, namespace: NS, stateKey: "ledger" },
-        { windowStart, permittedCents: led.permittedCents + amount },
-      );
+      try {
+        await ctx.state.set(
+          { scopeKind: "company", scopeId: run.companyId, namespace: NS, stateKey: "ledger" },
+          { windowStart, permittedCents: led.permittedCents + amount },
+        );
+      } catch (err) {
+        // Not booked means the next check would not count it, so it is no PERMIT.
+        // The digest stays: it names the record MolTrust issued.
+        ctx.logger.warn("moltrust: permitted amount not booked", { companyId: run.companyId, agentId: run.agentId, error: String(err) });
+        verdict = { ...verdict, verdict: "DENY", reason: "MolTrust permitted it, but the amount could not be booked in Paperclip" };
+      }
     }
     await ctx.activity.log({
       companyId: run.companyId,

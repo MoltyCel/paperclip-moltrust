@@ -6,7 +6,7 @@
 - `/enforce/check` has 10 seconds to answer, after that the verdict is DENY. A check that waited more than 15 seconds for its turn is denied and can be asked again.
 - When Paperclip cannot return the settings of a company, `check_spend` answers DENY, nothing is sent and no agent is registered. Until now the defaults applied, even for a company that was switched off.
 - Registering an agent has 10 seconds, proof of work included. Until now a silent server could hold up the first check of an agent, and the proof of work held up every other check while it ran.
-- An error during a check is answered with DENY. Amounts and budgets beyond the safe integer range are refused.
+- An error during a check is answered with DENY. A PERMIT that cannot be booked is answered and logged as DENY. Amounts and budgets beyond the safe integer range are refused.
 - The tool parameter `description` is gone. It was never used.
 - `check_spend` compares the record of a PERMIT with the request: mandate digest, transaction digest and verdict must match, and `core_digest` must be the digest of the record. Otherwise the answer is DENY. Until now a PERMIT was taken from the `verdict` field alone.
 - `check_spend` signs `POST /enforce/check` with the agent's key (HTTP Message Signature, RFC 9421, Ed25519, with `Content-Digest`). MolTrust counts receipts sent with `X-MolTrust-DID` alone under the client address since 17.12.2026, shared by every agent of the instance; a signed check counts under the agent's DID. Verdicts are unchanged.

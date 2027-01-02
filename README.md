@@ -4,7 +4,7 @@ MolTrust for [Paperclip](https://github.com/paperclipai/paperclip). Install it o
 
 1. **A DID for every agent.** When an agent is created or a hire is approved, the plugin registers a W3C DID for it at MolTrust (Ed25519 key generated locally, proof of possession, the private key stays in your Paperclip instance).
 2. **The company budget as an AAE mandate.** The monthly budget becomes an Agent Authorization Envelope: amount limit, lifetime, and the list of actions that may spend money.
-3. **A check before every spend.** Agents call the `check_spend` tool before an ad buy, a purchase, a subscription or a transfer. The plugin asks MolTrust `POST /enforce/check` and returns `PERMIT` or `DENY`. Every check that reaches the mandate is written to the Paperclip activity log, with the digest of its record.
+3. **A check before every spend.** Agents call the `check_spend` tool before an ad buy, a purchase, a subscription or a transfer. The plugin asks MolTrust `POST /enforce/check` and returns `PERMIT` or `DENY`. Before the agent gets the verdict, the plugin writes it to the Paperclip activity log, with the digest of the MolTrust record if there is one. A `DENY` without an entry means that the parameters were invalid, or that Paperclip could not return the company's data or write to its state or log.
 
 ## Quickstart
 
@@ -33,7 +33,7 @@ Answer on a company with a 500 USD monthly budget:
 
 Put one line into each agent's instructions: *"Before any action that spends money, call `check_spend`. Do not execute on DENY."*
 
-Two more answers are possible. `PENDING` means MolTrust has not decided; the tool returns it as an error, and the action must not run. `OFF` means MolTrust is switched off for the company and nothing was checked.
+Two more answers are possible. `PENDING` means MolTrust has not decided; the tool returns it as an error, and the action must not run. `OFF` means MolTrust is switched off for the company; nothing was checked, and there is no log entry.
 
 ## The mandate
 
@@ -87,7 +87,7 @@ The DID registry is public: a registered DID, its public key and its display nam
 ### Rate limit
 
 MolTrust limits keyless registration per source IP: `POST /identity/register-pop` 30 per hour, `GET /identity/register-challenge` 60 per minute. All companies of one Paperclip instance share that budget. A company with more than 30 unregistered agents is therefore registered over more than one hour: the pass stops at the first HTTP 429, the plugin pauses all registrations (1 minute, doubling on each further 429; longer if the server sends `Retry-After`; never more than 1 hour), and the reconcile job continues where it stopped. During the pause the plugin makes no registration calls; `check_spend` keeps working and sends no `X-MolTrust-DID` for an agent without a DID. The activity log gets one summary line per company and pass: registered, already registered, left for later.
-- `check_spend` tool → `/enforce/check`, activity log entry for each check that reaches the mandate.
+- `check_spend` tool → `/enforce/check`, then the activity log entry, then the answer to the agent.
 
 Paperclip has no synchronous veto hook for plugins, so the check runs where the agent asks for it. For tools that go through Paperclip's MCP tool gateway you can add a `require_approval` policy as a second line.
 
