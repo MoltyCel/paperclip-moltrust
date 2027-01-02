@@ -306,6 +306,25 @@ describe("check_spend", () => {
     const r = await harness.executeTool<any>("check_spend", { action: "purchase", amountCents: 100 }, run(AGENTS[0]!));
     expect(r.error).toMatch(/^DENY/);
     expect(r.content).toBeUndefined();
+    // The agent was told DENY, and the log says so, with the record it came from.
+    const entries = harness.activity.filter((a) => a.message.includes("purchase 100 cents"));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.message).toMatch(/^MolTrust: DENY .*could not be booked/);
+    expect(entries[0]!.metadata).toMatchObject({ verdict: "DENY", coreDigest: expect.stringMatching(/^sha256:/) });
+    expect(r.error).not.toContain("host database unavailable");
+  });
+
+  it("answers DENY when the activity log entry cannot be written", async () => {
+    const { harness } = await setup();
+    const log = harness.ctx.activity.log.bind(harness.ctx.activity);
+    harness.ctx.activity.log = async (entry) => {
+      if (entry.message.includes("purchase 100 cents")) throw new Error("host database unavailable");
+      return log(entry);
+    };
+    const r = await harness.executeTool<any>("check_spend", { action: "purchase", amountCents: 100 }, run(AGENTS[0]!));
+    expect(r.error).toMatch(/^DENY/);
+    expect(r.error).not.toContain("host database unavailable");
+    expect(r.content).toBeUndefined();
   });
 
   it("writes every verdict to the activity log", async () => {

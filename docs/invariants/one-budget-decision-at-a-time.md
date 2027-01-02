@@ -18,11 +18,13 @@ Rules:
 7. An agent without a DID is registered before its check queues. Both calls and the proof of work together have
    `REGISTER_TIMEOUT_MS`, after that the check goes on without a DID. The proof of work is computed in slices, so
    that checks and timers of other agents run in between.
+8. The answer on a transaction is in the activity log before the agent gets it, and both say the same. A PERMIT
+   that cannot be booked is logged and answered as DENY. If the entry cannot be written, the answer is DENY.
 
 The queue lives in the worker process. Paperclip runs one worker per plugin.
 
 Each call to Paperclip itself ends after 30 seconds (plugin SDK), so a host that does not answer delays the queue
 and cannot stop it.
 
-Enforced by `test/invariants/one-budget-decision.test.ts` and `test/invariants/silent-server.test.ts`, which run
-in `npm test` (CI job `test`).
+Enforced by `test/invariants/one-budget-decision.test.ts`, `test/invariants/silent-server.test.ts` and, for
+rule 8, `test/worker.test.ts`, which run in `npm test` (CI job `test`).
