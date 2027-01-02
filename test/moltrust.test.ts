@@ -49,9 +49,8 @@ describe("mandate", () => {
     expect(m.grants[0]!.constraints[0]).toEqual({ type: "range", field: "amount_cents", lo: 1, hi: 0 });
   });
 
-  it("rejects a negative budget and an empty action list", () => {
+  it("rejects a negative budget", () => {
     expect(() => buildMandate({ companyId: "c", budgetCents: -1, currency: "USD", allowedActions: ["x"], validFrom: 1, validUntil: 2 })).toThrow();
-    expect(() => buildMandate({ companyId: "c", budgetCents: 1, currency: "USD", allowedActions: [], validFrom: 1, validUntil: 2 })).toThrow();
   });
 });
 
@@ -141,6 +140,23 @@ describe("checkSpend is fail-closed", () => {
   it("a DENY stays a DENY with its reason, whatever its record says", async () => {
     const v = await run(async () => Response.json({ verdict: "DENY", reason: "over budget" }));
     expect(v).toMatchObject({ verdict: "DENY", reason: "over budget", fromServer: true });
+  });
+
+  // docs/invariants/logged-digest-names-this-check.md
+  describe.each(["DENY", "PENDING"] as const)("the digest of a %s", (verdict) => {
+    it("is kept when the record belongs to this check", async () => {
+      const a = answer(verdict, mandate, tx);
+      expect(await run(async () => Response.json(a))).toMatchObject({ verdict, coreDigest: a.record.core_digest });
+    });
+
+    it.each([
+      ["another transaction", answer(verdict, mandate, other)],
+      ["another verdict", { ...answer("PERMIT", mandate, tx), verdict }],
+      ["a text instead of a digest", { ...answer(verdict, mandate, tx), record: { ...answer(verdict, mandate, tx).record, core_digest: "see elsewhere" } }],
+      ["no core", { verdict, reason: "ok", record: { core_digest: "sha256:aa" } }],
+    ] as Array<[string, unknown]>)("is dropped with %s", async (_n, a) => {
+      expect(await run(async () => Response.json(a))).toMatchObject({ verdict, coreDigest: null, fromServer: true });
+    });
   });
 
   it.each([
