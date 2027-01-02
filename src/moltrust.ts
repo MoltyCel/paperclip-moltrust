@@ -5,6 +5,8 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 export const DEFAULT_API_URL = "https://api.moltrust.ch";
 export const DEFAULT_PLATFORM = "paperclip";
 export const SOURCE = "paperclip-plugin-moltrust";
+/** How long /enforce/check may take, body included. Checks of one company wait for each other. */
+export const CHECK_TIMEOUT_MS = 10_000;
 export const MANDATE_PROFILE = "paperclip-company-budget/v1";
 
 const TAG_ACTION = "aae:enforce-action:v1\u0000";
@@ -356,6 +358,7 @@ export async function checkSpend(opts: {
       method: "POST",
       headers,
       body: requestBody,
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     });
   } catch (err) {
     return { verdict: "DENY", reason: `enforce check unreachable: ${String(err)}`, coreDigest: null, fromServer: false };
