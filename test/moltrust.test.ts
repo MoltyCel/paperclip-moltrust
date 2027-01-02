@@ -56,8 +56,8 @@ describe("mandate", () => {
 });
 
 describe("registration", () => {
-  it("solves the proof of work", () => {
-    const nonce = solvePow("seed", 8);
+  it("solves the proof of work", async () => {
+    const nonce = await solvePow("seed", 8);
     expect(nonce).toMatch(/^[0-9a-f]+$/);
   });
 

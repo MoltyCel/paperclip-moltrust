@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, sign, createPrivateKey, KeyObject, randomBytes } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -7,6 +8,8 @@ export const DEFAULT_PLATFORM = "paperclip";
 export const SOURCE = "paperclip-plugin-moltrust";
 /** How long /enforce/check may take, body included. Checks of one company wait for each other. */
 export const CHECK_TIMEOUT_MS = 10_000;
+/** How long one registration may take: both calls and the proof of work. check_spend waits for it. */
+export const REGISTER_TIMEOUT_MS = 10_000;
 export const MANDATE_PROFILE = "paperclip-company-budget/v1";
 
 const TAG_ACTION = "aae:enforce-action:v1\u0000";
@@ -107,8 +110,13 @@ function leadingZeroBits(digest: Buffer): number {
   return n;
 }
 
-export function solvePow(seed: string, bits: number): string {
+/** In slices, so that checks and timers run in between; ends with an error when `signal` aborts. */
+export async function solvePow(seed: string, bits: number, signal?: AbortSignal): Promise<string> {
   for (let i = 0; ; i++) {
+    if (i % 4096 === 4095) {
+      await nextTurn();
+      signal?.throwIfAborted();
+    }
     const nonce = i.toString(16);
     const d = createHash("sha256").update(seed + nonce, "ascii").digest();
     if (leadingZeroBits(d) >= bits) return nonce;
@@ -162,12 +170,13 @@ export async function registerAgent(opts: RegisterOptions): Promise<AgentIdentit
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const pub = rawPublicKeyHex(publicKey);
   const now = opts.now ?? (() => new Date());
-  const chRes = await opts.fetch(`${opts.apiUrl}/identity/register-challenge`);
+  const signal = AbortSignal.timeout(REGISTER_TIMEOUT_MS);
+  const chRes = await opts.fetch(`${opts.apiUrl}/identity/register-challenge`, { signal });
   if (chRes.status === 429) throw new RateLimitedError("register-challenge", retryAfterMs(chRes, now()));
   if (!chRes.ok) throw new Error(`register-challenge answered HTTP ${chRes.status}`);
   const ch = (await chRes.json()) as { challenge: string; pow?: { seed?: string; difficulty_bits?: number } };
   const seed = ch.pow?.seed ?? ch.challenge.split(".", 1)[0]!;
-  const nonce = solvePow(seed, Number(ch.pow?.difficulty_bits ?? 0));
+  const nonce = await solvePow(seed, Number(ch.pow?.difficulty_bits ?? 0), signal);
   const signature = sign(null, Buffer.from(ch.challenge, "ascii"), privateKey).toString("base64url");
   const body = {
     public_key: pub,
@@ -183,6 +192,7 @@ export async function registerAgent(opts: RegisterOptions): Promise<AgentIdentit
     method: "POST",
     headers: { "Content-Type": "application/json", "User-Agent": `${SOURCE}` },
     body: JSON.stringify(body),
+    signal,
   });
   if (res.status === 429) throw new RateLimitedError("register-pop", retryAfterMs(res, now()));
   if (!res.ok) {
@@ -240,8 +250,8 @@ export interface CompanyMandate {
  * request inside the mandate's lifetime. An action without a grant is denied.
  */
 export function buildMandate(input: MandateInput): CompanyMandate {
-  if (!Number.isInteger(input.budgetCents) || input.budgetCents < 0) {
-    throw new Error("budgetCents must be a non-negative integer");
+  if (!Number.isSafeInteger(input.budgetCents) || input.budgetCents < 0) {
+    throw new Error("budgetCents must be a non-negative safe integer");
   }
   const verbs = [...new Set(input.allowedActions.map((v) => v.trim()).filter(Boolean))].sort();
   if (verbs.length === 0) throw new Error("allowedActions is empty");
