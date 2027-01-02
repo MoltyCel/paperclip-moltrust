@@ -1,10 +1,10 @@
 # paperclip-moltrust
 
-MolTrust for [Paperclip](https://github.com/paperclipai/paperclip). Install it once and every company on the instance gets three things with no further setup:
+MolTrust for [Paperclip](https://github.com/paperclipai/paperclip). Install it once and every company on the instance gets three things. The first two need no further setup, the third needs one line in the agents' instructions:
 
 1. **A DID for every agent.** When an agent is created or a hire is approved, the plugin registers a W3C DID for it at MolTrust (Ed25519 key generated locally, proof of possession, the private key stays in your Paperclip instance).
 2. **The company budget as an AAE mandate.** The monthly budget becomes an Agent Authorization Envelope: amount limit, lifetime, and the list of actions that may spend money.
-3. **A check before every spend.** Agents call the `check_spend` tool before an ad buy, a purchase, a subscription or a transfer. The plugin asks MolTrust `POST /enforce/check` and returns `PERMIT` or `DENY`. Before the agent gets the verdict, the plugin writes it to the Paperclip activity log, with the digest of the MolTrust record if there is one. A `DENY` without an entry means that the parameters were invalid, or that Paperclip could not return the company's data or write to its state or log.
+3. **A tool that checks a spend.** Agents call `check_spend` before an ad buy, a purchase, a subscription or a transfer, once their instructions say so. The plugin asks MolTrust `POST /enforce/check` and returns `PERMIT` or `DENY`. Before the agent gets the verdict, the plugin writes it to the Paperclip activity log, with the digest of the MolTrust record if there is one. A `DENY` without an entry means that the parameters were invalid, or that Paperclip could not return the company's data or write to its state or log.
 
 ## Quickstart
 
@@ -48,6 +48,8 @@ For each company the plugin builds one mandate from the Paperclip budget:
 
 A budget of 0 means no money action is permitted. The mandate is renewed when the budget, the action list or the currency changes, and when it expires. The verdict depends only on mandate and transaction: given both, `moltrust-enforce` recomputes verdict and `core_digest` offline. The activity log holds the transaction and the `core_digest`; the current mandate is in the plugin state.
 
+The plugin keeps the running total itself and decides one check at a time per company, inside its worker process. This relies on Paperclip running one worker per plugin, as it does today.
+
 The check is fail-closed: only a readable HTTP 200 that says `PERMIT` permits. Network errors, other statuses and unknown answers are `DENY`. So is a check for a company whose settings Paperclip cannot return: nothing is sent, and no agent of it is registered until they can be read again.
 
 ## Configuration
@@ -57,7 +59,7 @@ Per company, in the plugin settings or with `POST /api/plugins/:id/config` (`{co
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | `false` switches MolTrust off for this company |
-| `allowedActions` | `["ad_spend","purchase","subscription","transfer"]` | actions that may spend money |
+| `allowedActions` | `["ad_spend","purchase","subscription","transfer"]` | actions that may spend money; an empty list permits none |
 | `mandateDays` | `31` | mandate lifetime |
 | `currency` | `USD` | currency of the budget |
 | `platform` | `paperclip` | platform value sent with each registration |

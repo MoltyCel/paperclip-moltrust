@@ -36,6 +36,7 @@ const manifest: PaperclipPluginManifestV1 = {
         type: "array",
         items: { type: "string" },
         default: ["ad_spend", "purchase", "subscription", "transfer"],
+        description: "Actions that may spend money. An empty list permits none",
       },
       mandateDays: { type: "integer", minimum: 1, default: 31 },
     },

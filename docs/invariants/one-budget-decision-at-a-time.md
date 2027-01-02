@@ -8,7 +8,9 @@ Rules:
 
 1. Reading the company's ledger, asking `/enforce/check` and writing the ledger back is one step. No other
    check of the same company runs in between, whichever agent asked.
-2. The sum of all permitted amounts in a mandate window never exceeds the budget, and the ledger equals that sum.
+2. The sum of all permitted amounts in a mandate window never exceeds the budget, and the ledger is never below
+   that sum. It is above it when a booked PERMIT does not reach the agent, because the log entry failed or
+   Paperclip had given up on the call. The amount stays booked, so later checks are denied earlier.
 3. The company mandate is renewed in the same queue, so the window cannot change under a running check.
 4. A check that is denied, fails or gets no answer does not hold up the next one: `/enforce/check` has
    `CHECK_TIMEOUT_MS` to answer, after that the verdict is DENY.
@@ -21,10 +23,13 @@ Rules:
 8. The answer on a transaction is in the activity log before the agent gets it, and both say the same. A PERMIT
    that cannot be booked is logged and answered as DENY. If the entry cannot be written, the answer is DENY.
 
-The queue lives in the worker process. Paperclip runs one worker per plugin.
+Limits of these rules:
 
-Each call to Paperclip itself ends after 30 seconds (plugin SDK), so a host that does not answer delays the queue
-and cannot stop it.
+- The queue lives in the worker process, and Paperclip's plugin state has no atomic update. The rules hold while
+  Paperclip runs one worker per plugin, as it does today. Two workers on the same state could each permit the budget.
+- The two times in rules 4 and 5 cover the wait and the call to MolTrust. They are no limit for the whole check: it
+  also reads and writes in Paperclip several times, and each of those calls ends after 30 seconds (plugin SDK). A
+  slow Paperclip host therefore delays the queue of a company beyond these times. It cannot stop it for good.
 
 Enforced by `test/invariants/one-budget-decision.test.ts`, `test/invariants/silent-server.test.ts` and, for
 rule 8, `test/worker.test.ts`, which run in `npm test` (CI job `test`).

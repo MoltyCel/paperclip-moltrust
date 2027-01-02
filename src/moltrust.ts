@@ -68,18 +68,18 @@ export function mandateDigest(mandate: unknown): string {
 }
 
 /**
- * Why the record of a PERMIT does not belong to this mandate and transaction, or
- * null when it does: both digests are the ones computed here from what was sent,
- * the record itself says PERMIT, and its core_digest is the digest of its core.
+ * Why the record of an answer does not belong to this mandate, transaction and
+ * verdict, or null when it does: both digests are the ones computed here from what
+ * was sent, the record itself says `verdict`, and its core_digest is the digest of its core.
  * An answer meant for another request, or replayed from an earlier one, fails.
  */
-export function recordProblem(record: unknown, mandate: unknown, transaction: unknown): string | null {
+export function recordProblem(record: unknown, mandate: unknown, transaction: unknown, verdict: Verdict["verdict"] = "PERMIT"): string | null {
   const { core, core_digest } = (record ?? {}) as { core?: Record<string, unknown>; core_digest?: unknown };
   if (!core || typeof core !== "object") return "the record has no core";
   try {
     if (core.mandate_digest !== mandateDigest(mandate)) return "the record names another mandate";
     if (core.transaction_digest !== taggedDigest(TAG_TRANSACTION, transaction)) return "the record names another transaction";
-    if (core.verdict !== "PERMIT") return "the record does not say PERMIT";
+    if (core.verdict !== verdict) return `the record does not say ${verdict}`;
     if (core_digest !== taggedDigest(TAG_CORE, core)) return "the record's core_digest does not match its core";
   } catch (err) {
     return `the record cannot be read: ${String(err)}`;
@@ -247,14 +247,14 @@ export interface CompanyMandate {
  * The company budget as an AAE mandate: one allow grant per permitted action,
  * each bound by three closed integer ranges the kernel checks without a clock:
  * the single amount, the running total after this spend, and the time of the
- * request inside the mandate's lifetime. An action without a grant is denied.
+ * request inside the mandate's lifetime. An action without a grant is denied,
+ * so an empty action list gives a mandate that permits nothing.
  */
 export function buildMandate(input: MandateInput): CompanyMandate {
   if (!Number.isSafeInteger(input.budgetCents) || input.budgetCents < 0) {
     throw new Error("budgetCents must be a non-negative safe integer");
   }
   const verbs = [...new Set(input.allowedActions.map((v) => v.trim()).filter(Boolean))].sort();
-  if (verbs.length === 0) throw new Error("allowedActions is empty");
   const constraints = [
     { type: "range" as const, field: "amount_cents", lo: 1, hi: input.budgetCents },
     { type: "range" as const, field: "spent_after_cents", lo: 0, hi: input.budgetCents },
@@ -388,14 +388,15 @@ export async function checkSpend(opts: {
   }
   // What was sent is the JSON text: compare against its values, not against the objects.
   const sent = JSON.parse(requestBody) as { mandate: unknown; transaction: unknown };
-  const problem = v === "PERMIT" ? recordProblem(body.record, sent.mandate, sent.transaction) : null;
-  if (problem) {
+  const problem = recordProblem(body.record, sent.mandate, sent.transaction, v);
+  if (problem && v === "PERMIT") {
     return { verdict: "DENY", reason: `enforce check answered PERMIT, but ${problem}`, coreDigest: null, fromServer: false };
   }
   return {
     verdict: v,
     reason: typeof body.reason === "string" ? body.reason : "",
-    coreDigest: typeof body.record?.core_digest === "string" ? body.record.core_digest : null,
+    // Only the digest of a record about this check (docs/invariants/logged-digest-names-this-check.md).
+    coreDigest: !problem && typeof body.record?.core_digest === "string" ? body.record.core_digest : null,
     fromServer: true,
     trace: body.trace,
   };
