@@ -54,6 +54,12 @@ describe("a server that stops in the middle of its answer", () => {
   });
 });
 
+it("a proof of work that cannot be solved in time ends the registration", async () => {
+  complete["/identity/register-challenge"] = { challenge: "c.h", pow: { seed: "c", difficulty_bits: 200 } };
+  await expect(register()).rejects.toThrow();
+  expect(limits).toEqual([10_000]);
+});
+
 it("the proof of work lets other work run in between", async () => {
   let ticks = 0;
   const timer = setInterval(() => ticks++, 1);

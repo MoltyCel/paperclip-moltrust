@@ -4,7 +4,7 @@ MolTrust for [Paperclip](https://github.com/paperclipai/paperclip). Install it o
 
 1. **A DID for every agent.** When an agent is created or a hire is approved, the plugin registers a W3C DID for it at MolTrust (Ed25519 key generated locally, proof of possession, the private key stays in your Paperclip instance).
 2. **The company budget as an AAE mandate.** The monthly budget becomes an Agent Authorization Envelope: amount limit, lifetime, and the list of actions that may spend money.
-3. **A check before every spend.** Agents call the `check_spend` tool before an ad buy, a purchase, a subscription or a transfer. The plugin asks MolTrust `POST /enforce/check` and returns `PERMIT` or `DENY`. Every verdict lands in the Paperclip activity log with a record digest anyone can recompute.
+3. **A check before every spend.** Agents call the `check_spend` tool before an ad buy, a purchase, a subscription or a transfer. The plugin asks MolTrust `POST /enforce/check` and returns `PERMIT` or `DENY`. Every check that reaches the mandate is written to the Paperclip activity log, with the digest of its record.
 
 ## Quickstart
 
@@ -33,6 +33,8 @@ Answer on a company with a 500 USD monthly budget:
 
 Put one line into each agent's instructions: *"Before any action that spends money, call `check_spend`. Do not execute on DENY."*
 
+Two more answers are possible. `PENDING` means MolTrust has not decided; the tool returns it as an error, and the action must not run. `OFF` means MolTrust is switched off for the company and nothing was checked.
+
 ## The mandate
 
 For each company the plugin builds one mandate from the Paperclip budget:
@@ -44,9 +46,9 @@ For each company the plugin builds one mandate from the Paperclip budget:
 | Running total | Paperclip `spentMonthlyCents` plus spend this plugin permitted in the mandate window | `spent_after_cents ≤ budget` |
 | Lifetime | config `mandateDays` (default 31) | `not_before ≤ requested_at ≤ not_after` |
 
-A budget of 0 means no money action is permitted. The mandate is renewed when the budget, the action list or the currency changes, and when it expires. The verdict depends only on mandate and transaction: `moltrust-enforce` recomputes it offline from the `core_digest` in the activity log.
+A budget of 0 means no money action is permitted. The mandate is renewed when the budget, the action list or the currency changes, and when it expires. The verdict depends only on mandate and transaction: given both, `moltrust-enforce` recomputes verdict and `core_digest` offline. The activity log holds the transaction and the `core_digest`; the current mandate is in the plugin state.
 
-The check is fail-closed: only a readable HTTP 200 that says `PERMIT` permits. Network errors, other statuses and unknown answers are `DENY`.
+The check is fail-closed: only a readable HTTP 200 that says `PERMIT` permits. Network errors, other statuses and unknown answers are `DENY`. So is a check for a company whose settings Paperclip cannot return: nothing is sent, and no agent of it is registered until they can be read again.
 
 ## Configuration
 
@@ -69,7 +71,7 @@ Nothing here is hidden. You can switch it off at three levels:
 - **One company:** set `enabled` to `false` in the company's plugin config. No registrations, no checks, `check_spend` answers `OFF`.
 - **One agent:** do not tell it to call `check_spend`.
 
-What leaves your instance, to `api.moltrust.ch` only:
+What leaves your instance, only to the server in `apiUrl` (default `api.moltrust.ch`):
 
 - On registration: the agent's public key, a signature over a server challenge, a proof-of-work nonce, the display name `paperclip-agent-<first 12 hex of the public key>`, platform `paperclip`, source `paperclip-plugin-moltrust`. No company name, no agent name, no prompts.
 - On a check: the mandate (company id, budget, lifetime, action digests) and the transaction (action, amount, running total, timestamp, the optional `counterparty`), with the agent's DID in `X-MolTrust-DID` and an HTTP Message Signature (RFC 9421) by the agent's key over method, path, DID and body digest. The private key never leaves the instance; MolTrust checks the signature against the registered public key and counts the check under the agent's DID. A check for an agent without a DID is sent unsigned and without `X-MolTrust-DID`.
@@ -84,8 +86,8 @@ The DID registry is public: a registered DID, its public key and its display nam
 
 ### Rate limit
 
-MolTrust limits keyless registration per source IP: `POST /identity/register-pop` 30 per hour, `GET /identity/register-challenge` 60 per minute. All companies of one Paperclip instance share that budget. A company with more than 30 unregistered agents is therefore registered over more than one hour: the pass stops at the first HTTP 429, the plugin pauses all registrations (1 minute, doubling on each further 429 up to 1 hour, or longer if the server sends `Retry-After`), and the reconcile job continues where it stopped. During the pause the plugin makes no registration calls; `check_spend` keeps working and sends no `X-MolTrust-DID` for an agent without a DID. The activity log gets one summary line per company and pass: registered, already registered, left for later.
-- `check_spend` tool → `/enforce/check`, activity log entry for each verdict.
+MolTrust limits keyless registration per source IP: `POST /identity/register-pop` 30 per hour, `GET /identity/register-challenge` 60 per minute. All companies of one Paperclip instance share that budget. A company with more than 30 unregistered agents is therefore registered over more than one hour: the pass stops at the first HTTP 429, the plugin pauses all registrations (1 minute, doubling on each further 429; longer if the server sends `Retry-After`; never more than 1 hour), and the reconcile job continues where it stopped. During the pause the plugin makes no registration calls; `check_spend` keeps working and sends no `X-MolTrust-DID` for an agent without a DID. The activity log gets one summary line per company and pass: registered, already registered, left for later.
+- `check_spend` tool → `/enforce/check`, activity log entry for each check that reaches the mandate.
 
 Paperclip has no synchronous veto hook for plugins, so the check runs where the agent asks for it. For tools that go through Paperclip's MCP tool gateway you can add a `require_approval` policy as a second line.
 

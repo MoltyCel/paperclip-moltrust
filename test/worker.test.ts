@@ -289,6 +289,25 @@ describe("check_spend", () => {
     expect(mt.checks).toHaveLength(0);
   });
 
+  it("denies an amount beyond the safe integer range without calling the server", async () => {
+    const { harness, mt } = await setup();
+    const r = await harness.executeTool<any>("check_spend", { action: "purchase", amountCents: 2 ** 53 }, run(AGENTS[0]!));
+    expect(r.error).toMatch(/^DENY/);
+    expect(mt.checks).toHaveLength(0);
+  });
+
+  it("answers DENY when a PERMIT cannot be booked", async () => {
+    const { harness } = await setup();
+    const set = harness.ctx.state.set.bind(harness.ctx.state);
+    harness.ctx.state.set = async (key, value) => {
+      if (key.stateKey === "ledger") throw new Error("host database unavailable");
+      return set(key, value);
+    };
+    const r = await harness.executeTool<any>("check_spend", { action: "purchase", amountCents: 100 }, run(AGENTS[0]!));
+    expect(r.error).toMatch(/^DENY/);
+    expect(r.content).toBeUndefined();
+  });
+
   it("writes every verdict to the activity log", async () => {
     const { harness } = await setup();
     await harness.executeTool("check_spend", { action: "purchase", amountCents: 60000 }, run(AGENTS[0]!));

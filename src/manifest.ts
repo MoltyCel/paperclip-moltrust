@@ -2,7 +2,7 @@ import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
 import { CHECK_SPEND_TOOL_DECLARATION } from "./tool.js";
 
 export const PLUGIN_ID = "paperclip-plugin-moltrust";
-export const PLUGIN_VERSION = "0.1.1";
+export const PLUGIN_VERSION = "0.1.2";
 
 const manifest: PaperclipPluginManifestV1 = {
   id: PLUGIN_ID,
@@ -10,7 +10,7 @@ const manifest: PaperclipPluginManifestV1 = {
   version: PLUGIN_VERSION,
   displayName: "MolTrust",
   description:
-    "Gives every agent a W3C DID on hire, turns the company budget into an AAE mandate, and checks every spend against it before it runs.",
+    "Gives every agent a W3C DID on hire, turns the company budget into an AAE mandate, and gives agents a tool that checks a spend against it.",
   author: "MolTrust (CryptoKRI GmbH)",
   categories: ["automation"],
   capabilities: [

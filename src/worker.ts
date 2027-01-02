@@ -129,14 +129,13 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
     return result;
   }
 
+  /**
+   * Throws when Paperclip cannot return the settings. The company may be
+   * switched off or use another apiUrl, so the defaults are no answer
+   * (docs/invariants/unreadable-settings-send-nothing.md).
+   */
   async function settings(companyId: string): Promise<Settings> {
-    let raw: Record<string, unknown> = {};
-    try {
-      raw = (await ctx.config.get(companyId)) ?? {};
-    } catch {
-      raw = {};
-    }
-    return settingsFrom(raw);
+    return settingsFrom(await ctx.config.get(companyId));
   }
 
   async function identityOf(agentId: string): Promise<AgentIdentity | null> {
@@ -323,13 +322,23 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
     return v;
   }
 
+  /** An error on the way (settings, state, activity log) is a DENY like any other missing answer. */
   async function checkSpendTool(params: unknown, run: ToolRunContext): Promise<ToolResult> {
+    try {
+      return await checkSpendOnce(params, run);
+    } catch (err) {
+      ctx.logger.warn("moltrust: check failed", { companyId: run.companyId, agentId: run.agentId, error: String(err) });
+      return { error: `DENY: the check failed, do not execute. ${String(err)}` };
+    }
+  }
+
+  async function checkSpendOnce(params: unknown, run: ToolRunContext): Promise<ToolResult> {
     const askedAt = performance.now();
     const p = (params ?? {}) as Record<string, unknown>;
     const action = typeof p.action === "string" ? p.action.trim() : "";
     const amount = p.amountCents;
     if (!action) return { error: "DENY: parameter 'action' is required" };
-    if (typeof amount !== "number" || !Number.isInteger(amount) || amount <= 0) {
+    if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0) {
       return { error: "DENY: parameter 'amountCents' must be a positive integer" };
     }
     const s = await settings(run.companyId);
@@ -409,7 +418,13 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
       const companies = await listAll((offset) => ctx.companies.list({ limit: PAGE, offset }));
       out.companies = companies.length;
       for (const c of companies) {
-        const r = await registerCompany(c.id);
+        let r: CompanyRegistration;
+        try {
+          r = await registerCompany(c.id);
+        } catch (err) {
+          ctx.logger.warn("moltrust: company skipped, will retry on the next sweep", { companyId: c.id, error: String(err) });
+          continue;
+        }
         out.agents += r.registered + r.known;
         out.registered += r.registered;
         out.deferred += r.deferred;
