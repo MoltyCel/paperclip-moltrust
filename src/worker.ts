@@ -20,9 +20,10 @@ export const DEFAULT_MANDATE_DAYS = 31;
 export const BACKOFF_BASE_MS = 60_000;
 export const BACKOFF_MAX_MS = 60 * 60_000;
 /**
- * A check older than this before it asks MolTrust is denied. Together with
- * CHECK_TIMEOUT_MS it stays below the 30 seconds after which Paperclip gives up
- * on a tool call: a PERMIT nobody receives would still use up the budget.
+ * A check older than this before it asks MolTrust is denied. Paperclip gives up
+ * on a tool call after 30 seconds, and a PERMIT nobody receives would still use
+ * up the budget. This limit and CHECK_TIMEOUT_MS leave 5 seconds for the calls
+ * to Paperclip that follow. If those take longer, the amount stays booked.
  */
 export const CHECK_MAX_WAIT_MS = 15_000;
 const PAGE = 500;
@@ -69,16 +70,20 @@ export interface Settings {
 export function settingsFrom(raw: Record<string, unknown> | null | undefined): Settings {
   const r = raw ?? {};
   const str = (k: string, d: string) => (typeof r[k] === "string" && (r[k] as string).trim() ? (r[k] as string).trim() : d);
-  const actions = Array.isArray(r.allowedActions)
-    ? (r.allowedActions as unknown[]).filter((x): x is string => typeof x === "string" && x.trim() !== "")
-    : DEFAULT_ACTIONS;
+  // The defaults apply only when nothing is set (docs/invariants/empty-action-list-permits-nothing.md).
+  const actions =
+    r.allowedActions === undefined || r.allowedActions === null
+      ? DEFAULT_ACTIONS
+      : (Array.isArray(r.allowedActions) ? (r.allowedActions as unknown[]) : []).filter(
+          (x): x is string => typeof x === "string" && x.trim() !== "",
+        );
   const days = typeof r.mandateDays === "number" && Number.isInteger(r.mandateDays) && r.mandateDays > 0 ? r.mandateDays : DEFAULT_MANDATE_DAYS;
   return {
     enabled: r.enabled !== false,
     apiUrl: str("apiUrl", DEFAULT_API_URL).replace(/\/+$/, ""),
     platform: str("platform", DEFAULT_PLATFORM).toLowerCase(),
     currency: str("currency", "USD").toUpperCase(),
-    allowedActions: actions.length ? actions : DEFAULT_ACTIONS,
+    allowedActions: actions,
     mandateDays: days,
   };
 }

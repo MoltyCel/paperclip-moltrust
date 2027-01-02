@@ -1,7 +1,7 @@
 {
   "name": "paperclip-plugin-moltrust",
   "version": "0.1.2",
-  "description": "MolTrust for Paperclip: a W3C DID for every agent on hire, the company budget as an AAE mandate, and a fail-closed check before every spend.",
+  "description": "MolTrust for Paperclip: a W3C DID for every agent on hire, the company budget as an AAE mandate, and a fail-closed tool that checks a spend against it.",
   "type": "module",
   "license": "MIT",
   "author": "Lars Kroehl <lars@moltrust.ch>",
