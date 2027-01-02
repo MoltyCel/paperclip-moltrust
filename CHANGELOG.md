@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - `check_spend` decides one check at a time per company. Until now several agents of a company could ask at the same moment, each was compared with the same running total, and together they were permitted more than the budget. The ledger then held only one of the amounts.
 - `/enforce/check` has 10 seconds to answer, after that the verdict is DENY. A check that waited more than 15 seconds for its turn is denied and can be asked again.
