@@ -12,7 +12,9 @@ Rules:
 3. The company mandate is renewed in the same queue, so the window cannot change under a running check.
 4. A check that is denied, fails or gets no answer does not hold up the next one: `/enforce/check` has
    `CHECK_TIMEOUT_MS` to answer, after that the verdict is DENY.
-5. Companies do not wait for each other.
+5. A check that is older than `CHECK_MAX_WAIT_MS` when its turn comes is denied without asking. Paperclip gives
+   up on a tool call after 30 seconds, and a PERMIT that arrives later would use up budget nobody spends.
+6. Companies do not wait for each other.
 
 The queue lives in the worker process. Paperclip runs one worker per plugin.
 

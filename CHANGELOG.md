@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check_spend` decides one check at a time per company. Until now several agents of a company could ask at the same moment, each was compared with the same running total, and together they were permitted more than the budget. The ledger then held only one of the amounts.
+- `/enforce/check` has 10 seconds to answer, after that the verdict is DENY. A check that waited more than 15 seconds for its turn is denied and can be asked again.
 - `check_spend` compares the record of a PERMIT with the request: mandate digest, transaction digest and verdict must match, and `core_digest` must be the digest of the record. Otherwise the answer is DENY. Until now a PERMIT was taken from the `verdict` field alone.
 - `check_spend` signs `POST /enforce/check` with the agent's key (HTTP Message Signature, RFC 9421, Ed25519, with `Content-Digest`). MolTrust counts receipts sent with `X-MolTrust-DID` alone under the client address since 17.12.2026, shared by every agent of the instance; a signed check counts under the agent's DID. Verdicts are unchanged.
 

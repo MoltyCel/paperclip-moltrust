@@ -1,9 +1,9 @@
 // docs/invariants/one-budget-decision-at-a-time.md
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import manifest from "../../src/manifest.js";
-import { createMoltrust } from "../../src/worker.js";
-import type { FetchLike } from "../../src/moltrust.js";
+import { CHECK_MAX_WAIT_MS, createMoltrust } from "../../src/worker.js";
+import { CHECK_TIMEOUT_MS, type FetchLike } from "../../src/moltrust.js";
 import { answer } from "../record.js";
 
 const BUDGET = 60000;
@@ -112,6 +112,24 @@ describe("one budget decision at a time per company", () => {
     const { spend } = setup({ check: (n, init) => (n === 1 ? silent(init) : null) });
     const r = await Promise.all([spend(A, 0, BUDGET), spend(A, 1, BUDGET)]);
     expect(r.map((x) => (x.data as any).verdict)).toEqual(["DENY", "PERMIT"]);
+  });
+
+  it("a check that waited too long is denied and books nothing", async () => {
+    expect(CHECK_MAX_WAIT_MS + CHECK_TIMEOUT_MS).toBeLessThan(30_000); // Paperclip's limit for a tool call
+    const { spend, ledger } = setup({ check: (n) => (n === 1 ? pause(50).then(() => new Response("", { status: 503 })) : null) });
+    const first = spend(A, 0, BUDGET);
+    const second = spend(A, 1, BUDGET);
+    await pause(20);
+    const now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now + CHECK_MAX_WAIT_MS + 1000);
+    try {
+      expect(verdicts(await Promise.all([first, second]))).toEqual(["DENY", "DENY"]);
+      expect(((await second).data as any).reason).toMatch(/ask again/);
+      expect(ledger(A)).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(((await spend(A, 2, BUDGET)).data as any).verdict).toBe("PERMIT");
   });
 
   it("companies do not wait for each other", async () => {

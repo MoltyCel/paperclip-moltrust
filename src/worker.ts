@@ -10,6 +10,7 @@ import {
   type AgentIdentity,
   type CompanyMandate,
   type FetchLike,
+  type Verdict,
 } from "./moltrust.js";
 import { CHECK_SPEND_TOOL_DECLARATION } from "./tool.js";
 
@@ -18,6 +19,12 @@ export const DEFAULT_MANDATE_DAYS = 31;
 /** First pause after a 429, doubled on each further 429 in a row, capped. */
 export const BACKOFF_BASE_MS = 60_000;
 export const BACKOFF_MAX_MS = 60 * 60_000;
+/**
+ * A check older than this before it asks MolTrust is denied. Together with
+ * CHECK_TIMEOUT_MS it stays below the 30 seconds after which Paperclip gives up
+ * on a tool call: a PERMIT nobody receives would still use up the budget.
+ */
+export const CHECK_MAX_WAIT_MS = 15_000;
 const PAGE = 500;
 const NS = "moltrust";
 
@@ -102,6 +109,25 @@ const defaultDeps: Deps = {
 
 export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
   const pending = new Map<string, Promise<AgentOutcome>>();
+
+  // Last entry of each company's queue. Paperclip sends tool calls and events
+  // without waiting for the previous one, so whatever reads the mandate or the
+  // ledger and writes it back runs here (docs/invariants/one-budget-decision-at-a-time.md).
+  const queues = new Map<string, Promise<void>>();
+
+  /** Run `job` after everything queued before it for this company. */
+  function inTurn<T>(companyId: string, job: () => Promise<T>): Promise<T> {
+    const result = (queues.get(companyId) ?? Promise.resolve()).then(job);
+    const done = result.then(
+      () => {},
+      () => {}, // the caller gets the error; the next job runs anyway
+    );
+    queues.set(companyId, done);
+    void done.then(() => {
+      if (queues.get(companyId) === done) queues.delete(companyId);
+    });
+    return result;
+  }
 
   async function settings(companyId: string): Promise<Settings> {
     let raw: Record<string, unknown> = {};
@@ -237,7 +263,12 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
     return r;
   }
 
-  async function ensureMandate(companyId: string, force = false): Promise<StoredMandate | null> {
+  function ensureMandate(companyId: string, force = false): Promise<StoredMandate | null> {
+    return inTurn(companyId, () => renewMandate(companyId, force));
+  }
+
+  /** Only inside inTurn: the ledger's window hangs on the mandate. */
+  async function renewMandate(companyId: string, force = false): Promise<StoredMandate | null> {
     const s = await settings(companyId);
     if (!s.enabled) return null;
     const company = await ctx.companies.get(companyId);
@@ -293,6 +324,7 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
   }
 
   async function checkSpendTool(params: unknown, run: ToolRunContext): Promise<ToolResult> {
+    const askedAt = performance.now();
     const p = (params ?? {}) as Record<string, unknown>;
     const action = typeof p.action === "string" ? p.action.trim() : "";
     const amount = p.amountCents;
@@ -304,9 +336,21 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
     if (!s.enabled) {
       return { content: "MolTrust is switched off for this company; no check was made.", data: { verdict: "OFF" } };
     }
-    const stored = await ensureMandate(run.companyId);
-    if (!stored) return { error: "DENY: company not found, no mandate" };
+    // Before the queue: a slow registration must not hold up the other agents.
     const identity = await ensureAgent(run.companyId, run.agentId);
+    return inTurn(run.companyId, () => decideSpend(s, { action, amount, counterparty: p.counterparty, askedAt }, identity, run));
+  }
+
+  /** Only inside inTurn: from reading the ledger to writing it back is one step. */
+  async function decideSpend(
+    s: Settings,
+    spend: { action: string; amount: number; counterparty: unknown; askedAt: number },
+    identity: AgentIdentity | null,
+    run: ToolRunContext,
+  ): Promise<ToolResult> {
+    const { action, amount, counterparty } = spend;
+    const stored = await renewMandate(run.companyId);
+    if (!stored) return { error: "DENY: company not found, no mandate" };
     const company = await ctx.companies.get(run.companyId);
     const windowStart = stored.mandate.validity.not_before;
     const led = await ledger(run.companyId, windowStart);
@@ -316,16 +360,19 @@ export function createMoltrust(ctx: PluginContext, deps: Deps = defaultDeps) {
       amount_cents: amount,
       spent_after_cents: spentBefore + amount,
       requested_at: Math.floor(deps.now().getTime() / 1000),
-      ...(typeof p.counterparty === "string" && p.counterparty ? { counterparty: p.counterparty } : {}),
+      ...(typeof counterparty === "string" && counterparty ? { counterparty } : {}),
     };
-    const verdict = await checkSpend({
-      apiUrl: s.apiUrl,
-      did: identity?.did ?? null,
-      identity: identity ?? null,
-      mandate: stored.mandate,
-      transaction,
-      fetch: deps.fetch,
-    });
+    const verdict: Verdict =
+      performance.now() - spend.askedAt > CHECK_MAX_WAIT_MS
+        ? { verdict: "DENY", reason: "too many checks at once for this company, ask again", coreDigest: null, fromServer: false }
+        : await checkSpend({
+            apiUrl: s.apiUrl,
+            did: identity?.did ?? null,
+            identity: identity ?? null,
+            mandate: stored.mandate,
+            transaction,
+            fetch: deps.fetch,
+          });
     if (verdict.verdict === "PERMIT") {
       await ctx.state.set(
         { scopeKind: "company", scopeId: run.companyId, namespace: NS, stateKey: "ledger" },
